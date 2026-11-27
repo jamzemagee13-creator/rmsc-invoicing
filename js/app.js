@@ -4,7 +4,7 @@
 (function () {
 'use strict';
 
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.2.1';
 const STORE_KEY = 'rmsc-invoicing-v2';
 const OLD_KEY = 'garageInvoiceState';          // used by the original single-file version
 const WIP_KEY = 'rmsc-editor-wip';             // unfinished invoice/quote (crash/close recovery)
@@ -40,11 +40,11 @@ const STATUS_LABEL = {
 
 const DEFAULT_SETTINGS = {
   garageName: 'RM Service Centre', ownerName: 'Rob Magee', address: '',
-  phone: '07889 874325', email: 'robmagee29@gmail.com', vatNum: '', bank: '',
+  phone: '07889 874325', email: 'rmsc.sf@outlook.com', vatNum: '', bank: '',
   termsDays: 0, quoteValidDays: 30, labourRate: 65, calloutFee: 50, vatDefault: 20,
   invoicePrefix: 'INV-', quotePrefix: 'QUO-', footer: 'Thank you for your custom.',
   logo: '', jobs: null,
-  emailjsService: '', emailjsTemplate: '', emailjsKey: '', emailTo: 'garage', copyEmail: 'RMSC.SF@outlook.com',
+  emailjsService: '', emailjsTemplate: '', emailjsKey: '', emailTo: 'garage', copyEmail: '',
   lastPayMethod: 'Cash'
 };
 
@@ -128,6 +128,10 @@ function normalise(d) {
   const out = { ...base, ...d, version: 2 };
   out.settings = { ...base.settings, ...(d.settings || {}) };
   if (!Array.isArray(out.settings.jobs) || !out.settings.jobs.length) out.settings.jobs = DEFAULT_JOBS.slice();
+  // The garage moved from the old Gmail address to the Outlook one – update copies saved before that.
+  const garageEmail = String(out.settings.email || '').trim().toLowerCase();
+  if (garageEmail === 'robmagee29@gmail.com') out.settings.email = DEFAULT_SETTINGS.email;
+  out.settings.copyEmail = '';
   out.docs = Array.isArray(d.docs) ? d.docs : [];
   out.customers = Array.isArray(d.customers) ? d.customers : [];
   out.priceList = Array.isArray(d.priceList) ? d.priceList : [];
@@ -1385,15 +1389,17 @@ async function emailDoc(d) {
   const s = db.settings;
   const word = d.kind === 'invoice' ? 'Invoice' : 'Quote';
   if (s.emailjsService && s.emailjsTemplate && s.emailjsKey) {
-    const to = s.emailTo === 'customer' ? (d.customer.email || '').trim() : (s.copyEmail || '').trim();
-    if (!isEmail(to)) { toast(s.emailTo === 'customer' ? 'This customer has no valid email address' : 'Add the “send to” email in Settings → Email', 'error'); return; }
-    if (!confirm(`Email ${word.toLowerCase()} ${d.number} to ${to}?`)) return;
+    const mine = (s.email || '').trim();
+    const to = s.emailTo === 'customer' ? (d.customer.email || '').trim() : mine;
+    if (!isEmail(to)) { toast(s.emailTo === 'customer' ? 'This customer has no valid email address' : 'Add your email in Settings → Garage details', 'error'); return; }
+    const cc = s.emailTo === 'customer' && isEmail(mine) && mine.toLowerCase() !== to.toLowerCase() ? mine : '';
+    if (!confirm(`Email ${word.toLowerCase()} ${d.number} to ${to}${cc ? ` (copy to ${cc})` : ''}?`)) return;
     try {
       if (!window.emailjs) await loadScript(EMAILJS_LIB);
       window.emailjs.init({ publicKey: s.emailjsKey });
       const c = calc(d);
       await window.emailjs.send(s.emailjsService, s.emailjsTemplate, {
-        to_email: to, copy_email: s.copyEmail || '', customer_email: d.customer.email || '',
+        to_email: to, cc_email: cc, copy_email: cc, customer_email: d.customer.email || '',
         customer_name: d.customer.name, invoice_num: d.number, doc_type: word,
         garage_name: s.garageName, garage_phone: s.phone || '', garage_email: s.email || '',
         total: money(c.total), balance: money(Math.max(c.balance, 0)),
@@ -1412,7 +1418,9 @@ async function emailDoc(d) {
   const email = (d.customer.email || '').trim();
   const c = calc(d);
   const body = `${shareText(d)}\n\n${d.items.map(i => `• ${i.desc} – ${money(lineTotal(i))}`).join('\n')}\n\nTotal: ${money(c.total)}${d.kind === 'invoice' && s.bank ? `\n\nPayment details:\n${s.bank}\nReference: ${d.number}` : ''}\n\n${s.garageName}\n${s.phone || ''}`;
-  location.href = `mailto:${isEmail(email) ? email : ''}?subject=${encodeURIComponent(`${word} ${d.number} – ${s.garageName}`)}&body=${encodeURIComponent(body)}`;
+  const mine = (s.email || '').trim();
+  const cc = isEmail(mine) && mine.toLowerCase() !== email.toLowerCase() ? `cc=${encodeURIComponent(mine)}&` : '';
+  location.href = `mailto:${isEmail(email) ? encodeURIComponent(email) : ''}?${cc}subject=${encodeURIComponent(`${word} ${d.number} – ${s.garageName}`)}&body=${encodeURIComponent(body)}`;
   toast('Tip: “Send / share PDF” attaches the PDF for you.', '', 5000);
 }
 
@@ -1480,7 +1488,7 @@ function pageSettings(params) {
       <div class="fields">
         <div class="grid2 stack-sm">${field('garageName', 'Garage name')}${field('ownerName', 'Your name')}</div>
         ${field('address', 'Address', { type: 'textarea', rows: 3, ph: '123 Workshop Lane\nTown\nPostcode' })}
-        <div class="grid2 stack-sm">${field('phone', 'Phone', { type: 'tel' })}${field('email', 'Email', { type: 'email' })}</div>
+        <div class="grid2 stack-sm">${field('phone', 'Phone', { type: 'tel' })}${field('email', 'Email', { type: 'email', help: 'Printed on invoices and copied (CC) on every email to a customer.' })}</div>
         ${field('vatNum', 'VAT number', { ph: 'Leave blank if not VAT registered' })}
       </div>
     </section>
@@ -1519,16 +1527,20 @@ function pageSettings(params) {
     </section>
 
     <section class="card set-section" id="set-backup">
-      <div class="card-title">${ic('shield')}Backup &amp; data</div>
-      <p class="intro">${syncOn() ? 'Cloud sync is on, so everything is also kept in the cloud. A backup file is still a good extra copy now and then.' : 'Everything is stored on this device only.'} Save a backup regularly – on a phone choose OneDrive, Google Drive or email it to yourself. You can also use a backup to move everything to another phone or computer.</p>
+      <div class="card-title">${ic('shield')}${syncOn() ? 'Data' : 'Backup &amp; data'}</div>
+      <p class="intro">${syncOn() ? 'Everything is synced to the cloud automatically.' : 'Everything is stored on this device only. Save a backup regularly – on a phone choose OneDrive, Google Drive or email it to yourself. You can also use a backup to move everything to another phone or computer.'}</p>
       <div class="data-counts kv" style="margin-top:0"><div><span>Invoices</span><b>${counts.inv}</b></div><div><span>Quotes</span><b>${counts.q}</b></div><div><span>Customers</span><b>${counts.c}</b></div></div>
-      <p class="small">Last backup: <strong>${lastBackup}</strong></p>
       <div class="btn-row">
-        <button class="btn btn-primary" data-act="backup-export">${ic('download')}Save backup</button>
-        <label class="btn" for="import-file">${ic('upload')}Restore backup</label><input id="import-file" type="file" accept=".json,application/json" hidden>
         <button class="btn" data-act="csv-export">${ic('list')}Export CSV</button>
       </div>
-      <p class="help" style="margin-top:10px">“Restore backup” also accepts data saved from the old version of this app. CSV opens in Excel – handy for your accountant.</p>
+      <p class="help" style="margin-top:10px">CSV opens in Excel – handy for your accountant.</p>
+      ${syncOn() ? '<details style="margin-top:14px"><summary class="small" style="cursor:pointer;font-weight:600">Backup file (optional)</summary><p class="small muted" style="margin-top:8px">A file copy that doesn’t depend on the cloud – useful if something is deleted by mistake. Restore also brings in data from the old version of the app.</p>' : ''}
+      ${syncOn() ? '' : `<p class="small">Last backup: <strong>${lastBackup}</strong></p>`}
+      <div class="btn-row">
+        <button class="btn ${syncOn() ? '' : 'btn-primary'}" data-act="backup-export">${ic('download')}Save backup</button>
+        <label class="btn" for="import-file">${ic('upload')}Restore backup</label><input id="import-file" type="file" accept=".json,application/json" hidden>
+      </div>
+      ${syncOn() ? '</details>' : ''}
       <details style="margin-top:14px"><summary class="small" style="cursor:pointer;color:var(--red);font-weight:600">Danger zone</summary>
         <p class="small muted" style="margin-top:8px">Erase every invoice, quote and customer from this device. Your settings are kept.</p>
         <button class="btn btn-danger btn-sm" data-act="erase-all">${ic('trash')}Erase all data</button>
@@ -1543,12 +1555,11 @@ function pageSettings(params) {
         ${field('emailjsService', 'Service ID', { ph: 'service_xxxxxxx' })}
         ${field('emailjsTemplate', 'Template ID', { ph: 'template_xxxxxxx' })}
         ${field('emailjsKey', 'Public key', { ph: 'xxxxxxxxxxxxxxxx' })}
-        ${field('emailTo', 'Send emails to', { type: 'select', options: [['garage', 'Me (the address below)'], ['customer', 'The customer']] })}
-        ${field('copyEmail', 'My email address for copies', { type: 'email' })}
+        ${field('emailTo', 'Send emails to', { type: 'select', options: [['garage', 'Me (my email in Garage details)'], ['customer', 'The customer, with a copy to me']] })}
       </div>
       <details style="margin-top:12px"><summary class="small" style="cursor:pointer;font-weight:600">How to set up EmailJS</summary>
         <ol class="steps" style="margin-top:8px"><li>Sign up at emailjs.com (free for 200 emails a month).</li><li>Add an email service (Gmail, Outlook…).</li>
-        <li>Create a template. Set “To” to <code>{{to_email}}</code> and use any of: <code>{{customer_name}}</code> <code>{{invoice_num}}</code> <code>{{doc_type}}</code> <code>{{total}}</code> <code>{{balance}}</code> <code>{{due_date}}</code> <code>{{vehicle}}</code> <code>{{invoice_details}}</code> <code>{{notes}}</code> <code>{{bank_details}}</code> <code>{{garage_name}}</code> <code>{{garage_phone}}</code>.</li>
+        <li>Create a template. Set “To” to <code>{{to_email}}</code> and “CC” to <code>{{cc_email}}</code> (so you get a copy), then use any of: <code>{{customer_name}}</code> <code>{{invoice_num}}</code> <code>{{doc_type}}</code> <code>{{total}}</code> <code>{{balance}}</code> <code>{{due_date}}</code> <code>{{vehicle}}</code> <code>{{invoice_details}}</code> <code>{{notes}}</code> <code>{{bank_details}}</code> <code>{{garage_name}}</code> <code>{{garage_phone}}</code>.</li>
         <li>Paste the Service ID, Template ID and Public key above.</li></ol></details>
     </section>
 
@@ -1594,7 +1605,7 @@ function settingsChange(e) {
     let v = t.value;
     if (t.hasAttribute('data-num')) v = num(v);
     if (key === 'jobs') v = Array.from(new Set(String(v).split(/\r?\n/).map(x => x.trim()).filter(Boolean)));
-    if ((key === 'email' || key === 'copyEmail') && v && !isEmail(v)) toast('That email address doesn’t look right', 'error');
+    if (key === 'email' && v && !isEmail(v)) toast('That email address doesn’t look right', 'error');
     db.settings[key] = v;
     db.meta.settingsUpdatedAt = new Date().toISOString();
     if (save()) toast('Saved', 'success', 1200);
