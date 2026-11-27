@@ -1,12 +1,12 @@
 /* Service worker: lets the app open and work with no signal.
    Bump VERSION whenever you change any app file so phones pick up the update. */
-const VERSION = 'rmsc-v2.1.0';
+const VERSION = 'rmsc-v2.2.0';
 const SHELL = [
-  './', 'index.html', 'css/app.css', 'js/app.js', 'js/logo.js', 'manifest.webmanifest',
+  './', 'index.html', 'css/app.css', 'js/app.js', 'js/logo.js', 'js/sync.js', 'js/firebase-config.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png'
 ];
 const EXTRA = ['https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js'];
-const RUNTIME_HOSTS = ['cdnjs.cloudflare.com', 'cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
+const RUNTIME_HOSTS = ['www.gstatic.com', 'cdnjs.cloudflare.com', 'cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {

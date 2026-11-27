@@ -35,14 +35,17 @@ If you change files, also change the `VERSION` line at the top of `sw.js` (for e
 
 ## Where the data lives (important)
 
-All invoices and customers are saved **on the device itself** (in the browser's storage). That means:
+Everything is saved **on the device itself** first, so the app works with no signal.
 
-- The phone and the computer each have their **own** copy. They don't sync automatically yet.
-- Clearing the browser's data or uninstalling the app **deletes the invoices on that device**.
-- **Back up regularly:** Settings → Backup → **Save backup**. On a phone, pick **OneDrive** (or Drive or email) in the share menu.
-- To move everything to another device: save a backup on the old one, then use **Restore backup** on the new one.
+**Cloud sync (Firebase):** sign in under **Settings → Cloud sync** and every invoice, quote, customer, price-list item and setting is copied to a Firestore database (London region) in the Firebase project *Invoicing system* (`invoicing-system-c99b0`). Every phone or computer signed in to the same account sees the same data. Changes made offline are sent when the signal comes back.
 
-The Home screen shows a reminder if there's been no backup for 2 weeks.
+- Accounts are created by hand in Firebase console → Authentication → Users (public sign-up is switched off).
+- Each account can only read and write its own data – see `firestore.rules`.
+- Anything already on a device is added to the cloud copy the first time that device signs in.
+- Deleting something on one device deletes it everywhere. “Erase all data” erases the cloud copy too while signed in.
+- Signing out keeps the data on that device but stops syncing.
+
+**Backups:** Settings → Backup → **Save backup** still makes a file copy. Worth doing now and then as an extra copy. Without sync, clearing the browser's data or uninstalling the app deletes the invoices on that device.
 
 ## Moving data from the old single-file app
 
@@ -54,7 +57,6 @@ If the new app is opened in the same browser where the old `RMSC Invoicing.html`
 
 ## Possible next steps
 
-- **Automatic sync between phone and computer**, for example through a OneDrive account using Microsoft's free sign-in. All the app's data is already kept as one bundle, which makes this straightforward to add.
 - Reminders for MOT or service due dates, using the mileage and dates already recorded.
 - Photos of the job attached to an invoice.
 
@@ -66,6 +68,9 @@ If the new app is opened in the same browser where the old `RMSC Invoicing.html`
 | `css/app.css` | Look and layout |
 | `js/app.js` | All the app logic |
 | `js/logo.js` | The default logo (you can change it in Settings) |
+| `js/sync.js` | Cloud sync through Firebase |
+| `js/firebase-config.js` | Which Firebase project to use (not secret) |
+| `firestore.rules` | Firestore security rules (copy of what's published in the console) |
 | `sw.js` | Makes it work offline |
 | `manifest.webmanifest`, `icons/` | Lets it install as an app |
 | `migrate-old-data.html` | One-off helper to move data from the old app |

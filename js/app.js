@@ -1,9 +1,10 @@
 /* RMSC Invoicing v2 – invoices, quotes, customers and vehicle history for RM Service Centre.
-   Everything is stored on the device (localStorage). Use Settings → Backup to keep a copy. */
+   Everything is stored on the device (localStorage). When signed in, js/sync.js copies it to Firebase
+   so every device on the same account shares the same data. Settings → Backup still makes a file copy. */
 (function () {
 'use strict';
 
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.2.0';
 const STORE_KEY = 'rmsc-invoicing-v2';
 const OLD_KEY = 'garageInvoiceState';          // used by the original single-file version
 const WIP_KEY = 'rmsc-editor-wip';             // unfinished invoice/quote (crash/close recovery)
@@ -203,6 +204,7 @@ function load() {
 function save() {
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(db));
+    if (window.RMSCSync) window.RMSCSync.changed();
     return true;
   } catch (e) {
     console.error(e);
@@ -395,6 +397,81 @@ function loadScript(src) {
   });
 }
 
+/* ============================== Cloud sync ============================== */
+const syncState = () => (window.RMSCSync ? window.RMSCSync.state() : { status: 'off', configured: false, email: '', error: '' });
+const SYNC_LABEL = { starting: 'Starting…', connecting: 'Connecting…', syncing: 'Syncing…', synced: 'Up to date', offline: 'Offline – will sync when back online', 'signed-out': 'Not signed in', error: 'Problem syncing', off: 'Not set up' };
+const syncKey = st => (st.email ? 'in' : 'out') + '|' + (['error', 'signed-out', 'off'].includes(st.status) ? st.status : 'ok');
+const syncOn = () => { const st = syncState().status; return ['connecting', 'syncing', 'synced', 'offline'].includes(st); };
+
+/** Called by sync.js with changes made on another device. */
+function applyRemote(fn) {
+  fn(db);
+  db = normalise(db);
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(db)); } catch (e) { console.error(e); }
+  applyLogo();
+  remoteRender();
+}
+
+// Show changes from another device, but never pull the page out from under someone who is typing
+// or has a box open – wait until they've finished. The invoice editor re-reads everything when it closes.
+let remoteRenderTimer = null;
+const busyTyping = () => !!(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
+function remoteRender() {
+  clearTimeout(remoteRenderTimer);
+  if (editor) return;
+  if ($('#modal-root').firstChild || busyTyping()) { remoteRenderTimer = setTimeout(remoteRender, 1500); return; }
+  rerender();
+}
+
+function updateSyncUi() {
+  const st = syncState();
+  $$('[data-sync-status]').forEach(el => { el.textContent = SYNC_LABEL[st.status] || st.status; el.className = 'sync-status s-' + st.status; });
+  const p = parseHash().path;
+  if ((p === '/settings' || p === '/') && !editor && !$('#modal-root').firstChild && view().dataset.syncShown !== syncKey(st)) {
+    remoteRender();
+  }
+}
+window.addEventListener('rmsc-sync', updateSyncUi);
+
+function syncSection() {
+  const st = syncState();
+  if (!st.configured) return '';
+  const signedIn = !!st.email;
+  return `<section class="card set-section" id="set-sync">
+      <div class="card-title">${ic('shield')}Cloud sync</div>
+      ${signedIn
+        ? `<p class="intro">Signed in as <strong>${esc(st.email)}</strong>. Invoices, quotes, customers, the price list and settings are copied to the cloud and shared with every phone or computer signed in to this account.</p>
+           <p class="small">Status: <strong data-sync-status class="sync-status s-${st.status}">${esc(SYNC_LABEL[st.status] || st.status)}</strong></p>
+           ${st.error ? `<p class="small" style="color:var(--red)">${esc(st.error)}</p>` : ''}
+           <div class="btn-row"><button class="btn btn-sm" data-act="sync-now">Sync now</button><button class="btn btn-sm" data-act="sync-signout">Sign out</button></div>`
+        : `<p class="intro">Sign in to keep invoices backed up in the cloud and the same on your phone and computer.</p>
+           ${st.error ? `<p class="small" style="color:var(--red)">${esc(st.error)}</p>` : ''}
+           <div class="btn-row"><button class="btn btn-primary" data-act="sync-signin">Sign in</button></div>`}
+    </section>`;
+}
+
+function openSignIn() {
+  openModal({
+    title: 'Sign in to sync',
+    body: `<form id="signin-form" class="fields" autocomplete="on">
+      <div class="field"><label for="si-email">Email</label><input id="si-email" type="email" autocomplete="username" required value="${esc(db.settings.email || '')}"></div>
+      <div class="field"><label for="si-pass">Password</label><input id="si-pass" type="password" autocomplete="current-password" required></div>
+      <p class="small" id="si-msg" style="color:var(--red)"></p>
+      <button type="submit" hidden></button>
+    </form>
+    <p class="small muted">Anything already on this device is added to the cloud copy when you sign in.</p>`,
+    actions: `<button class="btn" data-act="sync-reset">Forgot password</button><button class="btn btn-primary" data-act="sync-signin-go">Sign in</button>`,
+    onMount: m => { $('#signin-form', m).onsubmit = e => { e.preventDefault(); ACTIONS['sync-signin-go']($('[data-act="sync-signin-go"]', m)); }; }
+  });
+}
+
+const AUTH_MSG = {
+  'auth/invalid-credential': 'Email or password is wrong.', 'auth/wrong-password': 'Email or password is wrong.',
+  'auth/user-not-found': 'No account with that email.', 'auth/invalid-email': 'That email doesn’t look right.',
+  'auth/too-many-requests': 'Too many tries – wait a few minutes and try again.', 'auth/network-request-failed': 'No connection – check your signal.',
+  'auth/user-disabled': 'This account has been switched off.'
+};
+
 /* ============================== Router ============================== */
 const ROUTES = [
   [/^\/$/, () => pageHome()],
@@ -441,6 +518,7 @@ function route(opts = {}) {
     if (m) { fn(m, params); handled = true; break; }
   }
   if (!handled) notFound();
+  { const st = syncState(); view().dataset.syncShown = syncKey(st); }
   if (!(opts.keepScroll || (sameRoute && opts.keepScroll !== false))) window.scrollTo(0, 0);
 }
 const rerender = () => route({ keepScroll: true, force: true });
@@ -511,7 +589,13 @@ function pageHome() {
   if (wip) banners.push(`<div class="banner warn">${ic('edit')}<div class="banner-body"><strong>Unfinished ${esc(wip.doc.kind)}</strong>${esc(wip.doc.customer.name || 'No customer yet')} · ${money(calc(wip.doc).total)}</div><div class="banner-actions"><a class="btn btn-sm btn-primary" href="#/resume">Continue</a><button class="btn btn-sm" data-act="wip-discard">Discard</button></div></div>`);
   if (db.meta.migratedOnLoad) banners.push(`<div class="banner">${ic('check')}<div class="banner-body"><strong>Brought across from the old app</strong>${plural(db.meta.oldCount || 0, 'invoice')} and ${plural(db.meta.oldCustomers || 0, 'customer')} were imported. Have a quick look to check everything is right.</div><div class="banner-actions"><button class="btn btn-sm" data-act="dismiss-migrated">OK</button></div></div>`);
   const daysSinceBackup = db.meta.lastBackup ? daysBetween(db.meta.lastBackup.slice(0, 10), t) : null;
-  if (db.docs.length >= 3 && (daysSinceBackup === null || daysSinceBackup > 14)) {
+  const sst = syncState();
+  if (sst.configured && !sst.email && sst.status === 'signed-out') {
+    banners.push(`<div class="banner">${ic('shield')}<div class="banner-body"><strong>Turn on cloud sync</strong>Sign in to back up your invoices and see them on your phone and computer.</div><div class="banner-actions"><button class="btn btn-sm btn-primary" data-act="sync-signin">Sign in</button></div></div>`);
+  } else if (sst.status === 'error') {
+    banners.push(`<div class="banner red">${ic('shield')}<div class="banner-body"><strong>Cloud sync has a problem</strong>${esc(sst.error || 'Changes are saved on this device but not reaching the cloud.')}</div><div class="banner-actions"><a class="btn btn-sm" href="#/settings">Check</a></div></div>`);
+  }
+  if (!syncOn() && db.docs.length >= 3 && (daysSinceBackup === null || daysSinceBackup > 14)) {
     banners.push(`<div class="banner warn">${ic('shield')}<div class="banner-body"><strong>${daysSinceBackup === null ? 'No backup yet' : `Last backup ${daysSinceBackup} days ago`}</strong>Your invoices only live on this device. Save a backup to OneDrive, Google Drive or email.</div><div class="banner-actions"><button class="btn btn-sm btn-primary" data-act="backup-export">Back up now</button></div></div>`);
   }
   if (!isStandalone() && (deferredInstall || isIOS()) && !db.meta.installDismissed) {
@@ -1375,6 +1459,7 @@ function pageSettings(params) {
   const emailOn = s.emailjsService && s.emailjsTemplate && s.emailjsKey;
   view().innerHTML = `
     <div class="set-nav"><div class="chips">
+      ${syncState().configured ? '<button class="chip" data-act="jump" data-to="set-sync">Sync</button>' : ''}
       <button class="chip" data-act="jump" data-to="set-garage">Garage</button>
       <button class="chip" data-act="jump" data-to="set-invoices">Invoices</button>
       <button class="chip" data-act="jump" data-to="set-prices">Price list</button>
@@ -1384,6 +1469,7 @@ function pageSettings(params) {
       <button class="chip" data-act="jump" data-to="set-app">App</button>
     </div></div>
     <p class="small muted" style="margin:0 2px 12px">Changes save automatically.</p>
+    ${syncSection()}
 
     <section class="card set-section" id="set-garage">
       <div class="card-title">${ic('wrench')}Garage details</div>
@@ -1434,7 +1520,7 @@ function pageSettings(params) {
 
     <section class="card set-section" id="set-backup">
       <div class="card-title">${ic('shield')}Backup &amp; data</div>
-      <p class="intro">Everything is stored on this device only. Save a backup regularly – on a phone choose OneDrive, Google Drive or email it to yourself. You can also use a backup to move everything to another phone or computer.</p>
+      <p class="intro">${syncOn() ? 'Cloud sync is on, so everything is also kept in the cloud. A backup file is still a good extra copy now and then.' : 'Everything is stored on this device only.'} Save a backup regularly – on a phone choose OneDrive, Google Drive or email it to yourself. You can also use a backup to move everything to another phone or computer.</p>
       <div class="data-counts kv" style="margin-top:0"><div><span>Invoices</span><b>${counts.inv}</b></div><div><span>Quotes</span><b>${counts.q}</b></div><div><span>Customers</span><b>${counts.c}</b></div></div>
       <p class="small">Last backup: <strong>${lastBackup}</strong></p>
       <div class="btn-row">
@@ -1770,10 +1856,29 @@ Object.assign(ACTIONS, {
   'pl-del': el => { const id = el.closest('[data-plid]').dataset.plid; db.priceList = db.priceList.filter(p => p.id !== id); save(); renderPriceList(); },
   'jobs-reset': () => { if (!confirm('Reset the jobs list to the default?')) return; db.settings.jobs = DEFAULT_JOBS.slice(); save(); rerender(); },
   'backup-export': () => exportBackup(),
+  'sync-signin': () => openSignIn(),
+  'sync-signin-go': async el => {
+    const email = $('#si-email').value, pass = $('#si-pass').value, msg = $('#si-msg');
+    if (!isEmail(email) || !pass) { msg.textContent = 'Enter your email and password.'; return; }
+    el.disabled = true; msg.textContent = '';
+    try { await window.RMSCSync.signIn(email, pass); closeModal(); toast('Signed in – syncing', 'success'); rerender(); }
+    catch (err) { msg.textContent = AUTH_MSG[err.code] || err.message || 'Couldn’t sign in.'; el.disabled = false; }
+  },
+  'sync-reset': async () => {
+    const email = $('#si-email') ? $('#si-email').value : '', msg = $('#si-msg');
+    if (!isEmail(email)) { msg.textContent = 'Type your email above first.'; return; }
+    try { await window.RMSCSync.resetPassword(email); msg.style.color = 'var(--green)'; msg.textContent = 'If that account exists, a reset link is on its way to ' + email + '.'; }
+    catch (err) { msg.textContent = AUTH_MSG[err.code] || err.message; }
+  },
+  'sync-signout': async () => {
+    if (!confirm('Sign out of cloud sync on this device? Your invoices stay on this device, but changes won’t sync until you sign in again.')) return;
+    await window.RMSCSync.signOut(); toast('Signed out'); rerender();
+  },
+  'sync-now': () => { window.RMSCSync.syncNow(); toast('Syncing…', '', 1500); },
   'csv-export': () => exportCsv(),
   'import-do': el => doImport(el.dataset.mode),
   'erase-all': () => {
-    const typed = prompt('This deletes every invoice, quote and customer on this device.\nType DELETE to confirm.');
+    const typed = prompt(syncOn() ? 'This deletes every invoice, quote and customer on this device AND in the cloud, so on every synced phone and computer too.\nType DELETE to confirm.' : 'This deletes every invoice, quote and customer on this device.\nType DELETE to confirm.');
     if (typed !== 'DELETE') return;
     db.docs = []; db.customers = []; save(); clearWip(); toast('All data erased'); location.hash = '#/';
   }
@@ -1827,5 +1932,5 @@ window.addEventListener('hashchange', () => route());
 route();
 registerSW();
 // Expose for debugging in the browser console
-window.RMSC = { get db() { return db; }, version: APP_VERSION, pdf: id => pdfFor(getDoc(id)) };
+window.RMSC = { get db() { return db; }, applyRemote, version: APP_VERSION, pdf: id => pdfFor(getDoc(id)) };
 })();

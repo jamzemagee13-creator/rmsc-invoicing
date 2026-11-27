@@ -500,3 +500,8 @@ body.editing #toast-root { bottom: calc(86px + env(safe-area-inset-bottom)); }
   .paper { border: 0; box-shadow: none; padding: 0; max-width: none; border-radius: 0; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* Cloud sync status */
+.sync-status.s-synced { color: var(--green); }
+.sync-status.s-offline, .sync-status.s-connecting, .sync-status.s-syncing, .sync-status.s-starting { color: var(--amber); }
+.sync-status.s-error, .sync-status.s-signed-out { color: var(--red); }
