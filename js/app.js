@@ -4,7 +4,7 @@
 (function () {
 'use strict';
 
-const APP_VERSION = '2.2.1';
+const APP_VERSION = '2.2.2';
 const STORE_KEY = 'rmsc-invoicing-v2';
 const OLD_KEY = 'garageInvoiceState';          // used by the original single-file version
 const WIP_KEY = 'rmsc-editor-wip';             // unfinished invoice/quote (crash/close recovery)
@@ -40,7 +40,7 @@ const STATUS_LABEL = {
 
 const DEFAULT_SETTINGS = {
   garageName: 'RM Service Centre', ownerName: 'Rob Magee', address: '',
-  phone: '07889 874325', email: 'rmsc.sf@outlook.com', vatNum: '', bank: '',
+  phone: '07889 874325', email: 'robmagee29@gmail.com', vatNum: '', bank: '',
   termsDays: 0, quoteValidDays: 30, labourRate: 65, calloutFee: 50, vatDefault: 20,
   invoicePrefix: 'INV-', quotePrefix: 'QUO-', footer: 'Thank you for your custom.',
   logo: '', jobs: null,
@@ -128,9 +128,9 @@ function normalise(d) {
   const out = { ...base, ...d, version: 2 };
   out.settings = { ...base.settings, ...(d.settings || {}) };
   if (!Array.isArray(out.settings.jobs) || !out.settings.jobs.length) out.settings.jobs = DEFAULT_JOBS.slice();
-  // The garage moved from the old Gmail address to the Outlook one – update copies saved before that.
+  // Version 2.2.1 briefly switched the garage email to the Outlook address – put copies of that back to the Gmail one.
   const garageEmail = String(out.settings.email || '').trim().toLowerCase();
-  if (garageEmail === 'robmagee29@gmail.com') out.settings.email = DEFAULT_SETTINGS.email;
+  if (garageEmail === 'rmsc.sf@outlook.com') out.settings.email = DEFAULT_SETTINGS.email;
   out.settings.copyEmail = '';
   out.docs = Array.isArray(d.docs) ? d.docs : [];
   out.customers = Array.isArray(d.customers) ? d.customers : [];
